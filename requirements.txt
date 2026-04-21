@@ -1,0 +1,6 @@
+# Python 3.10+ (рекомендуется 3.11–3.13; на 3.14 — по возможностям колёс pandas).
+# Карта PyDeck (Mapbox): переменная окружения MAPBOX_API_KEY или .streamlit/secrets.toml — см. README.
+streamlit==1.56.0
+pandas>=2.2.0,<4
+pydeck==0.9.2
+requests>=2.31.0,<3
