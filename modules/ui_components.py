@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import time
 from pathlib import Path
 from typing import Dict, List
@@ -166,6 +167,52 @@ def render_scenario_cards(rainfall_mm: int, water_level_m: float, critical_count
     )
 
 
+def render_advanced_metrics(towers: List[Dict]) -> None:
+    st.markdown('<div class="section-title">Расширенные инженерные метрики</div>', unsafe_allow_html=True)
+    if not towers:
+        return
+
+    avg_wear = round(sum(t["wear_resistance_percent"] for t in towers) / len(towers), 1)
+    avg_corrosion = round(sum(t["corrosion_risk_percent"] for t in towers) / len(towers), 1)
+    avg_load = round(sum(t["foundation_load_index"] for t in towers) / len(towers), 1)
+    avg_stability = round(sum(t["stability_score"] for t in towers) / len(towers), 1)
+    max_priority = max(t["inspection_priority"] for t in towers)
+
+    st.markdown(
+        f"""
+        <div class="detail-grid">
+            <div class="detail-card">
+                <div class="detail-label">Средняя износостойкость</div>
+                <div class="detail-value">{avg_wear}%</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">Средний риск коррозии</div>
+                <div class="detail-value">{avg_corrosion}%</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">Средний индекс нагрузки основания</div>
+                <div class="detail-value">{avg_load}/100</div>
+            </div>
+        </div>
+        <div class="detail-grid">
+            <div class="detail-card">
+                <div class="detail-label">Средний индекс устойчивости</div>
+                <div class="detail-value">{avg_stability}/100</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">Макс. приоритет инспекции</div>
+                <div class="detail-value">{max_priority}/100</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">Фичи модели</div>
+                <div class="detail-value">Осадки, дистанция до русла, тип грунта, износостойкость, коррозия</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def render_recommendations(critical_count: int) -> None:
     message = (
         "Немедленно направить бригаду на 5 ближайших к руслу опор, подготовить аварийные материалы."
@@ -184,6 +231,112 @@ def render_recommendations(critical_count: int) -> None:
     )
 
 
+def render_methodology() -> None:
+    st.markdown('<div class="section-title">Методология оценки риска</div>', unsafe_allow_html=True)
+    st.markdown(
+        """
+        <div class="detail-grid">
+            <div class="detail-card">
+                <div class="detail-label">Критический риск</div>
+                <div class="detail-value">Осадки > 40 мм/24ч и расстояние до русла < 50 м</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">Повышенный риск</div>
+                <div class="detail-value">Осадки > 20 мм/24ч или индекс уязвимости превышает порог</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">Низкий риск</div>
+                <div class="detail-value">Стандартное гидрологическое поведение, мониторинг по графику</div>
+            </div>
+        </div>
+        <div class="methodology-note">
+            Индекс уязвимости учитывает осадки, близость к руслу и локальную нагрузку на опору. При обновлении сценария
+            пересчет выполняется автоматически по всем точкам наблюдения.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_operations_block(critical_count: int) -> None:
+    st.markdown('<div class="section-title">Операционный контур (SLA и чеклист)</div>', unsafe_allow_html=True)
+    dispatch_sla = "15 минут" if critical_count > 0 else "30 минут"
+    field_sla = "до 60 минут" if critical_count > 0 else "до 120 минут"
+    st.markdown(
+        f"""
+        <div class="ops-grid">
+            <div class="detail-card">
+                <div class="detail-label">SLA диспетчерского центра</div>
+                <div class="detail-value">Подтверждение инцидента: {dispatch_sla}</div>
+                <div class="methodology-note">Ответственный: дежурный инженер РЭС</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">SLA выездной бригады</div>
+                <div class="detail-value">Прибытие на критичную опору: {field_sla}</div>
+                <div class="methodology-note">Ответственный: мастер аварийной группы</div>
+            </div>
+        </div>
+        <div class="detail-card">
+            <div class="detail-label">Чеклист реагирования</div>
+            <ol class="ops-list">
+                <li>Подтвердить сценарий осадков и зафиксировать количество критичных опор.</li>
+                <li>Назначить приоритет 1 для опор с минимальной дистанцией до русла.</li>
+                <li>Передать маршрут бригаде и проверить наличие аварийного комплекта.</li>
+                <li>После осмотра обновить статус и повторить расчет прогноза через 6 часов.</li>
+            </ol>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_territory_summary(towers: List[Dict]) -> None:
+    st.markdown('<div class="section-title">Территориальная сводка</div>', unsafe_allow_html=True)
+    if not towers:
+        st.markdown(
+            """
+            <div class="detail-card">
+                <div class="detail-label">Данные недоступны</div>
+                <div class="detail-value">Не удалось сформировать территориальную сводку.</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        return
+
+    sorted_by_river = sorted(towers, key=lambda t: t["distance_to_river"])
+    near_river = sum(1 for t in towers if t["distance_to_river"] < 80)
+    warning_or_higher = sum(1 for t in towers if t["risk_status"] in {"warning", "critical"})
+    critical = sum(1 for t in towers if t["risk_status"] == "critical")
+    top1, top2 = sorted_by_river[0], sorted_by_river[min(1, len(sorted_by_river) - 1)]
+
+    st.markdown(
+        f"""
+        <div class="detail-grid">
+            <div class="detail-card">
+                <div class="detail-label">Опоры в прибрежной полосе (&lt; 80 м)</div>
+                <div class="detail-value">{near_river}</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">Опоры под усиленным контролем</div>
+                <div class="detail-value">{warning_or_higher}</div>
+            </div>
+            <div class="detail-card">
+                <div class="detail-label">Критичные точки по территории</div>
+                <div class="detail-value">{critical}</div>
+            </div>
+        </div>
+        <div class="detail-card">
+            <div class="detail-label">Приоритетные точки маршрута</div>
+            <div class="detail-value">
+                Опора {top1["id"]} ({top1["distance_to_river"]} м до русла), затем опора {top2["id"]} ({top2["distance_to_river"]} м).
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def _prepare_map_rows(towers: List[Dict]) -> List[Dict]:
     rows: List[Dict] = []
     for tower in towers:
@@ -194,6 +347,12 @@ def _prepare_map_rows(towers: List[Dict]) -> List[Dict]:
                 "lon": tower["lon"],
                 "distance_to_river": tower["distance_to_river"],
                 "vulnerability_index": tower["vulnerability_index"],
+                "wear_resistance_percent": tower["wear_resistance_percent"],
+                "corrosion_risk_percent": tower["corrosion_risk_percent"],
+                "foundation_load_index": tower["foundation_load_index"],
+                "stability_score": tower["stability_score"],
+                "inspection_priority": tower["inspection_priority"],
+                "radius": max(95, int(tower["inspection_priority"] * 1.8)),
                 "status": RISK_LABELS[tower["risk_status"]],
                 "color": RISK_COLORS[tower["risk_status"]],
             }
@@ -202,17 +361,24 @@ def _prepare_map_rows(towers: List[Dict]) -> List[Dict]:
 
 
 def render_tower_map(towers: List[Dict], theme: str = "dark") -> None:
+    if not towers:
+        st.warning("Карта недоступна: нет координат опор для отображения.")
+        return
+
     map_rows = _prepare_map_rows(towers)
-    view_state = pdk.ViewState(latitude=43.205, longitude=44.757, zoom=11.8, pitch=42)
+    center_lat = sum(t["lat"] for t in towers) / len(towers)
+    center_lon = sum(t["lon"] for t in towers) / len(towers)
+    view_state = pdk.ViewState(latitude=center_lat, longitude=center_lon, zoom=12.2, pitch=38)
+    mapbox_key = os.environ.get("MAPBOX_API_KEY", "").strip()
 
     layer = pdk.Layer(
         "ScatterplotLayer",
         data=map_rows,
         get_position="[lon, lat]",
         get_fill_color="color",
-        get_radius=130,
+        get_radius="radius",
         pickable=True,
-        opacity=0.88,
+        opacity=0.9,
         stroked=True,
         get_line_color=[226, 232, 240, 140],
         line_width_min_pixels=1,
@@ -224,17 +390,29 @@ def render_tower_map(towers: List[Dict], theme: str = "dark") -> None:
         "html": (
             "<b>Опора:</b> {id}<br/>"
             "<b>Индекс уязвимости:</b> {vulnerability_index}<br/>"
+            "<b>Износостойкость:</b> {wear_resistance_percent}%<br/>"
+            "<b>Риск коррозии:</b> {corrosion_risk_percent}%<br/>"
+            "<b>Нагрузка основания:</b> {foundation_load_index}/100<br/>"
+            "<b>Индекс устойчивости:</b> {stability_score}/100<br/>"
+            "<b>Приоритет инспекции:</b> {inspection_priority}/100<br/>"
             "<b>Расстояние до реки:</b> {distance_to_river} м<br/>"
             "<b>Статус:</b> {status}"
         ),
         "style": {"backgroundColor": tooltip_bg, "color": tooltip_text},
     }
-    map_style = "mapbox://styles/mapbox/dark-v10" if theme == "dark" else "mapbox://styles/mapbox/light-v11"
+    if mapbox_key:
+        map_provider = "mapbox"
+        map_style = "mapbox://styles/mapbox/dark-v10" if theme == "dark" else "mapbox://styles/mapbox/light-v11"
+    else:
+        map_provider = "carto"
+        map_style = "dark" if theme == "dark" else "light"
+        st.caption("Используется бесплатная интернет-подложка CARTO (без токена Mapbox).")
 
     st.pydeck_chart(
         pdk.Deck(
             layers=[layer],
             initial_view_state=view_state,
+            map_provider=map_provider,
             map_style=map_style,
             tooltip=tooltip,
         ),

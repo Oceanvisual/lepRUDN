@@ -1,29 +1,37 @@
 from __future__ import annotations
 
+import os
 from io import StringIO
 from typing import Dict, List, Tuple
 
 import pandas as pd
 import requests
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_ENDPOINTS = [
+    # Порядок важен: приоритет источника от пользователя.
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+    "https://lz4.overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+]
 NAZRAN_BBOX = (43.18, 44.72, 43.25, 44.80)
 FALLBACK_COORDS = [
-    (43.1912, 44.7311),
-    (43.1927, 44.7349),
-    (43.1940, 44.7392),
-    (43.1964, 44.7420),
-    (43.1981, 44.7453),
-    (43.2002, 44.7480),
-    (43.2036, 44.7514),
-    (43.2051, 44.7542),
-    (43.2088, 44.7578),
-    (43.2114, 44.7611),
-    (43.2140, 44.7646),
-    (43.2173, 44.7680),
-    (43.2205, 44.7711),
-    (43.2231, 44.7745),
-    (43.2260, 44.7780),
+    # Резервные опоры распределены по городской зоне (не вдоль русла).
+    (43.1868, 44.7239),
+    (43.1897, 44.7361),
+    (43.1949, 44.7264),
+    (43.1978, 44.7426),
+    (43.2015, 44.7298),
+    (43.2032, 44.7482),
+    (43.2069, 44.7337),
+    (43.2094, 44.7519),
+    (43.2128, 44.7391),
+    (43.2151, 44.7564),
+    (43.2186, 44.7440),
+    (43.2219, 44.7603),
+    (43.2240, 44.7488),
+    (43.2265, 44.7672),
+    (43.2291, 44.7560),
 ]
 
 
@@ -36,25 +44,32 @@ def fetch_tower_coordinates(limit: int = 60) -> Tuple[List[Dict], bool]:
     );
     out body;
     """
-    try:
-        response = requests.get(
-            OVERPASS_URL,
-            params={"data": query},
-            timeout=12,
-        )
-        response.raise_for_status()
-        elements = response.json().get("elements", [])
-        if not elements:
-            raise ValueError("Empty OSM response")
+    endpoint_override = os.environ.get("OVERPASS_URL", "").strip()
+    endpoints = [endpoint_override] if endpoint_override else OVERPASS_ENDPOINTS
 
-        towers = [
-            {"lat": el["lat"], "lon": el["lon"]}
-            for el in elements[:limit]
-            if "lat" in el and "lon" in el
-        ]
-        if len(towers) < 15:
-            raise ValueError("Too few OSM towers")
-        return towers, True
+    try:
+        for endpoint in endpoints:
+            try:
+                response = requests.get(
+                    endpoint,
+                    params={"data": query},
+                    timeout=12,
+                )
+                response.raise_for_status()
+                elements = response.json().get("elements", [])
+                if not elements:
+                    continue
+
+                towers = [
+                    {"lat": el["lat"], "lon": el["lon"]}
+                    for el in elements[:limit]
+                    if "lat" in el and "lon" in el
+                ]
+                if len(towers) >= 15:
+                    return towers, True
+            except Exception:
+                continue
+        raise ValueError("All Overpass endpoints failed")
     except Exception:
         fallback_towers = [{"lat": lat, "lon": lon} for lat, lon in FALLBACK_COORDS]
         return fallback_towers, False
@@ -70,6 +85,27 @@ def _distance_by_index(index: int) -> int:
 def _soil_type_by_index(index: int) -> str:
     soils = ["Суглинок", "Песок", "Глина", "Ил", "Супесь"]
     return soils[index % len(soils)]
+
+
+def _wear_resistance_by_index(index: int, rainfall_mm: int, distance_to_river: int) -> int:
+    base = 92 - ((index * 7) % 36)
+    rain_penalty = int(rainfall_mm * 0.18)
+    river_penalty = max(0, 65 - distance_to_river) // 3
+    return max(35, min(98, base - rain_penalty - river_penalty))
+
+
+def _corrosion_risk_percent(rainfall_mm: int, distance_to_river: int, soil_type: str) -> int:
+    soil_factor = {"Ил": 18, "Глина": 14, "Суглинок": 10, "Супесь": 7, "Песок": 5}[soil_type]
+    rain_factor = min(45, int(rainfall_mm * 0.85))
+    river_factor = max(0, 90 - distance_to_river) // 2
+    return max(5, min(100, rain_factor + river_factor + soil_factor))
+
+
+def _foundation_load_index(rainfall_mm: int, distance_to_river: int, wear_resistance: int) -> int:
+    hydro_load = int(rainfall_mm * 1.1)
+    river_load = max(0, 80 - distance_to_river)
+    wear_penalty = max(0, 100 - wear_resistance) // 2
+    return max(10, min(100, hydro_load + river_load + wear_penalty))
 
 
 def calculate_risk_level(rainfall_mm: int, distance_to_river: int) -> str:
@@ -89,6 +125,16 @@ def calculate_vulnerability_index(
     return min(100, rain_factor + distance_factor + status_boost)
 
 
+def _stability_score(vulnerability_index: int, foundation_load_index: int, wear_resistance: int) -> int:
+    raw = int((wear_resistance * 0.55) + ((100 - vulnerability_index) * 0.25) + ((100 - foundation_load_index) * 0.20))
+    return max(1, min(100, raw))
+
+
+def _inspection_priority(vulnerability_index: int, corrosion_risk_percent: int, wear_resistance: int) -> int:
+    raw = int(vulnerability_index * 0.45 + corrosion_risk_percent * 0.35 + (100 - wear_resistance) * 0.20)
+    return max(1, min(100, raw))
+
+
 def build_tower_dataset(rainfall_mm: int) -> Tuple[List[Dict], bool]:
     towers, live_data_used = fetch_tower_coordinates()
     prepared: List[Dict] = []
@@ -96,12 +142,17 @@ def build_tower_dataset(rainfall_mm: int) -> Tuple[List[Dict], bool]:
     for idx, tower in enumerate(towers, start=1):
         distance_to_river = _distance_by_index(idx - 1)
         soil_type = _soil_type_by_index(idx - 1)
+        wear_resistance_percent = _wear_resistance_by_index(idx - 1, rainfall_mm, distance_to_river)
+        corrosion_risk_percent = _corrosion_risk_percent(rainfall_mm, distance_to_river, soil_type)
         status = calculate_risk_level(rainfall_mm, distance_to_river)
         vulnerability_index = calculate_vulnerability_index(
             rainfall_mm=rainfall_mm,
             distance_to_river=distance_to_river,
             status=status,
         )
+        foundation_load_index = _foundation_load_index(rainfall_mm, distance_to_river, wear_resistance_percent)
+        stability_score = _stability_score(vulnerability_index, foundation_load_index, wear_resistance_percent)
+        inspection_priority = _inspection_priority(vulnerability_index, corrosion_risk_percent, wear_resistance_percent)
         prepared.append(
             {
                 "id": f"OP-{idx:03d}",
@@ -109,8 +160,13 @@ def build_tower_dataset(rainfall_mm: int) -> Tuple[List[Dict], bool]:
                 "lon": tower["lon"],
                 "distance_to_river": distance_to_river,
                 "soil_type": soil_type,
+                "wear_resistance_percent": wear_resistance_percent,
+                "corrosion_risk_percent": corrosion_risk_percent,
                 "risk_status": status,
                 "vulnerability_index": vulnerability_index,
+                "foundation_load_index": foundation_load_index,
+                "stability_score": stability_score,
+                "inspection_priority": inspection_priority,
             }
         )
     return prepared, live_data_used
@@ -137,8 +193,13 @@ def critical_towers_csv(towers: List[Dict]) -> bytes:
                 "lon",
                 "distance_to_river",
                 "soil_type",
+                "wear_resistance_percent",
+                "corrosion_risk_percent",
                 "risk_status",
                 "vulnerability_index",
+                "foundation_load_index",
+                "stability_score",
+                "inspection_priority",
             ]
         )
     csv_buffer = StringIO()

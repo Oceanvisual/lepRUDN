@@ -12,14 +12,18 @@ from modules.data_gen import (
     estimate_water_level_m,
 )
 from modules.ui_components import (
+    render_advanced_metrics,
     render_app_header,
     render_hero,
+    render_methodology,
     render_metric_card,
+    render_operations_block,
     render_osm_status,
     render_recommendations,
     render_risk_legend,
     render_scenario_cards,
     render_sidebar_intro,
+    render_territory_summary,
     render_tower_map,
     run_loading_sequence,
 )
@@ -109,6 +113,7 @@ def main() -> None:
     towers, live_data_used = build_tower_dataset(rainfall_mm)
     critical_count = count_critical(towers)
     water_level_m = estimate_water_level_m(rainfall_mm)
+    avg_wear_resistance = round(sum(t["wear_resistance_percent"] for t in towers) / len(towers), 1) if towers else 0.0
 
     render_hero()
     render_risk_legend()
@@ -117,7 +122,7 @@ def main() -> None:
         st.markdown(
             """
             <div class="alert-banner">
-            Внимание: Прогноз ливня > 50 мм за 24 часа. 5 опор в пойме реки Сунжа переведены в критическую зону.
+            Внимание: превышен порог интенсивных осадков (> 40 мм/24ч). Требуется оперативный контроль опор в пойме реки Сунжа.
             </div>
             """,
             unsafe_allow_html=True,
@@ -126,15 +131,20 @@ def main() -> None:
     render_osm_status(live_data_used)
     st.markdown("")
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
     with col1:
         render_metric_card("Опор под мониторингом", str(len(towers)))
     with col2:
         render_metric_card("Текущий уровень воды", f"{water_level_m} м")
     with col3:
         render_metric_card("Опор в критической зоне", str(critical_count))
+    with col4:
+        render_metric_card("Средняя износостойкость", f"{avg_wear_resistance}%")
 
     render_scenario_cards(rainfall_mm, water_level_m, critical_count)
+    render_territory_summary(towers)
+    render_advanced_metrics(towers)
+    render_methodology()
     st.markdown('<div class="section-title">Карта уязвимости опор ЛЭП (Назрань, р. Сунжа)</div>', unsafe_allow_html=True)
     map_theme = "light" if theme == "Светлая" else "dark"
     render_tower_map(towers, theme=map_theme)
@@ -147,6 +157,7 @@ def main() -> None:
         mime="text/csv",
         use_container_width=True,
     )
+    render_operations_block(critical_count)
     render_recommendations(critical_count)
 
     st.markdown(
